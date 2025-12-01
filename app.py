@@ -1,9 +1,9 @@
 """
-Streamlit Object Recognition App
+Aplicación de Reconocimiento de Objetos con Streamlit
 
-A web app that captures video from the user's camera, sends periodic snapshots
-to Google's Gemini AI for analysis, and reads the descriptions using the
-browser's Text-to-Speech APIs.
+Una aplicación web que captura video desde la cámara del usuario, envía
+instantáneas periódicas a Gemini de Google para analizarlas y lee las
+descripciones usando las API de texto a voz del navegador.
 """
 
 import json
@@ -16,14 +16,14 @@ import streamlit as st
 from PIL import Image
 from streamlit_webrtc import VideoProcessorBase, webrtc_streamer
 
-# Page configuration
+# Configuración de la página
 st.set_page_config(
-    page_title="Object Recognition",
+    page_title="Reconocimiento de Objetos",
     page_icon="👁️",
     layout="wide"
 )
 
-# Initialize session state
+# Inicializa el estado de sesión
 if "last_analysis_time" not in st.session_state:
     st.session_state.last_analysis_time = 0
 if "last_description" not in st.session_state:
@@ -35,93 +35,93 @@ if "analysis_interval" not in st.session_state:
 
 
 def analyze_image_with_gemini(image: Image.Image, api_key: str) -> str:
-    """Send an image to Gemini for analysis and return the description."""
+    """Envía una imagen a Gemini para su análisis y devuelve la descripción."""
     try:
         genai.configure(api_key=api_key)
         model = genai.GenerativeModel("gemini-2.0-flash")
 
-        prompt = """Describe what you see in this image in a clear, concise way.
-        Focus on the main objects, people, or activities visible.
-        Keep your response brief (1-3 sentences) and suitable for text-to-speech."""
+        prompt = """Describe lo que ves en esta imagen de forma clara y concisa.
+        Enfócate en los objetos principales, personas o actividades visibles.
+        Mantén tu respuesta breve (1 a 3 oraciones) y apta para texto a voz."""
 
         response = model.generate_content([prompt, image])
         return response.text
     except Exception as e:
-        return f"Error analyzing image: {str(e)}"
+        return f"Error al analizar la imagen: {str(e)}"
 
 
 class VideoProcessor(VideoProcessorBase):
-    """Process video frames from the webcam."""
+    """Procesa los cuadros de video provenientes de la cámara web."""
 
     def __init__(self):
         self.frame_lock = Lock()
         self.current_frame = None
 
     def recv(self, frame: av.VideoFrame) -> av.VideoFrame:
-        """Receive and store the current frame."""
+        """Recibe y almacena el cuadro actual."""
         img = frame.to_image()
         with self.frame_lock:
             self.current_frame = img
         return frame
 
     def get_frame(self) -> Image.Image | None:
-        """Get the current frame."""
+        """Obtiene el cuadro actual."""
         with self.frame_lock:
             return self.current_frame
 
 
 def main():
-    """Main application function."""
-    st.title("👁️ Object Recognition with AI")
+    """Función principal de la aplicación."""
+    st.title("👁️ Reconocimiento de Objetos con IA")
     st.markdown(
-        "This app captures video from your camera, analyzes it with Gemini AI, "
-        "and reads the descriptions aloud."
+        "Esta app captura video desde tu cámara, lo analiza con Gemini IA y "
+        "lee las descripciones en voz alta."
     )
 
-    # Sidebar configuration
+    # Configuración de la barra lateral
     with st.sidebar:
-        st.header("⚙️ Settings")
+        st.header("⚙️ Configuración")
 
-        # API Key input
+        # Entrada de la clave API
         api_key = st.text_input(
-            "Gemini API Key",
+            "Clave API de Gemini",
             type="password",
-            help="Enter your Google Gemini API key"
+            help="Ingresa tu clave API de Google Gemini"
         )
 
         if not api_key:
-            st.warning("Please enter your Gemini API key to enable image analysis.")
+            st.warning("Ingresa tu clave API de Gemini para habilitar el análisis de imágenes.")
 
         st.divider()
 
-        # Analysis interval
+        # Intervalo de análisis
         st.session_state.analysis_interval = st.slider(
-            "Analysis Interval (seconds)",
+            "Intervalo de análisis (segundos)",
             min_value=3,
             max_value=30,
             value=st.session_state.analysis_interval,
-            help="How often to analyze the camera feed"
+            help="Cada cuánto se analiza la transmisión de la cámara"
         )
 
-        # TTS toggle
+        # Activación de texto a voz
         st.session_state.tts_enabled = st.checkbox(
-            "Enable Text-to-Speech",
+            "Activar texto a voz",
             value=st.session_state.tts_enabled,
-            help="Read descriptions aloud"
+            help="Lee las descripciones en voz alta"
         )
 
         st.divider()
 
-        # Manual analysis button
-        analyze_now = st.button("🔍 Analyze Now", use_container_width=True)
+        # Botón de análisis manual
+        analyze_now = st.button("🔍 Analizar ahora", use_container_width=True)
 
-    # Main content area
+    # Área principal de contenido
     col1, col2 = st.columns([2, 1])
 
     with col1:
-        st.subheader("📹 Camera Feed")
+        st.subheader("📹 Transmisión de la cámara")
 
-        # WebRTC streamer for camera access
+        # WebRTC streamer para acceder a la cámara
         ctx = webrtc_streamer(
             key="object-recognition",
             video_processor_factory=VideoProcessor,
@@ -132,21 +132,21 @@ def main():
         )
 
     with col2:
-        st.subheader("📝 Description")
+        st.subheader("📝 Descripción")
         description_placeholder = st.empty()
 
-        # Display current description
+        # Muestra la descripción actual
         if st.session_state.last_description:
             description_placeholder.info(st.session_state.last_description)
         else:
-            description_placeholder.info("Waiting for analysis...")
+            description_placeholder.info("Esperando el análisis...")
 
-    # JavaScript for Text-to-Speech
+    # JavaScript para texto a voz
     tts_js = """
     <script>
     function speakText(text) {
         if ('speechSynthesis' in window) {
-            // Cancel any ongoing speech
+            // Cancela cualquier narración en curso
             window.speechSynthesis.cancel();
 
             const utterance = new SpeechSynthesisUtterance(text);
@@ -157,7 +157,7 @@ def main():
         }
     }
 
-    // Listen for custom events to trigger speech
+    // Escucha eventos personalizados para activar la narración
     window.addEventListener('message', function(event) {
         if (event.data && event.data.type === 'speak') {
             speakText(event.data.text);
@@ -167,7 +167,7 @@ def main():
     """
     st.components.v1.html(tts_js, height=0)
 
-    # Process frames and analyze
+    # Procesa los cuadros y realiza el análisis
     if ctx.video_processor and api_key:
         current_time = time.time()
         should_analyze = (
@@ -179,7 +179,7 @@ def main():
         if should_analyze:
             frame = ctx.video_processor.get_frame()
             if frame is not None:
-                with st.spinner("Analyzing image..."):
+                with st.spinner("Analizando imagen..."):
                     description = analyze_image_with_gemini(frame, api_key)
 
                     st.session_state.last_description = description
@@ -187,9 +187,9 @@ def main():
 
                     description_placeholder.info(description)
 
-                    # Trigger TTS if enabled
+                    # Activa el texto a voz si está habilitado
                     if st.session_state.tts_enabled and description:
-                        # Use json.dumps for proper JavaScript escaping
+                        # Usa json.dumps para escapar correctamente en JavaScript
                         safe_description = json.dumps(description)
                         tts_trigger = f"""
                         <script>
@@ -207,9 +207,9 @@ def main():
 
                     st.rerun()
 
-    # Auto-refresh using Streamlit's auto_refresh mechanism for periodic analysis
+    # Autoactualización usando el mecanismo de auto_refresh de Streamlit para el análisis periódico
     if ctx.state.playing and api_key:
-        # Use st.empty() with a timer for controlled refresh
+        # Usa st.empty() con un temporizador para controlar la actualización
         refresh_interval = st.session_state.analysis_interval
         st_autorefresh = f"""
         <script>
@@ -220,11 +220,11 @@ def main():
         """
         st.components.v1.html(st_autorefresh, height=0)
 
-    # Footer
+    # Pie de página
     st.divider()
     st.caption(
-        "💡 Tip: Make sure to allow camera access in your browser. "
-        "The app will automatically analyze the camera feed at regular intervals."
+        "💡 Consejo: Asegúrate de permitir el acceso a la cámara en tu navegador. "
+        "La app analizará la transmisión automáticamente en intervalos regulares."
     )
 
 
