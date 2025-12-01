@@ -16,6 +16,7 @@ from threading import Lock
 import av
 import google.generativeai as genai
 import streamlit as st
+from elevenlabs import ElevenLabs
 from PIL import Image
 from streamlit_webrtc import VideoProcessorBase, webrtc_streamer
 
@@ -92,6 +93,30 @@ def analyze_image_with_gemini(image: Image.Image, api_key: str) -> str:
         return f"Error al analizar la imagen: {str(e)}"
 
 
+def text_to_speech_elevenlabs(text: str, api_key: str) -> bytes | None:
+    """Convierte texto a audio usando ElevenLabs y devuelve los bytes del audio."""
+    try:
+        logger.info("Iniciando conversión de texto a voz con ElevenLabs")
+        client = ElevenLabs(api_key=api_key)
+        
+        # Generar audio usando la voz por defecto
+        audio = client.generate(
+            text=text,
+            voice="Rachel",  # Voz femenina en inglés, puedes cambiar a "Liam" para masculina
+            model="eleven_multilingual_v2"  # Modelo multilingüe para español
+        )
+        
+        # Convertir el generador a bytes
+        audio_bytes = b"".join(audio)
+        logger.info("Conversión de texto a voz completada exitosamente")
+        return audio_bytes
+    except Exception as e:
+        logger.error(f"Error en texto a voz: {str(e)}")
+        st.error(f"Error al generar audio: {str(e)}")
+        return None
+
+
+
 class VideoProcessor(VideoProcessorBase):
     """Procesa los cuadros de video provenientes de la cámara web."""
 
@@ -124,7 +149,7 @@ def main():
     with st.sidebar:
         st.header("⚙️ Configuración")
 
-        # Entrada de la clave API
+        # Entrada de la clave API de Gemini
         api_key = st.text_input(
             "Clave API de Gemini",
             type="password",
@@ -133,6 +158,16 @@ def main():
 
         if not api_key:
             st.warning("Ingresa tu clave API de Gemini para habilitar el análisis de imágenes.")
+        
+        # Entrada de la clave API de ElevenLabs
+        elevenlabs_api_key = st.text_input(
+            "Clave API de ElevenLabs",
+            type="password",
+            help="Ingresa tu clave API de ElevenLabs para texto a voz"
+        )
+        
+        if not elevenlabs_api_key and st.session_state.tts_enabled:
+            st.warning("Ingresa tu clave API de ElevenLabs para habilitar texto a voz.")
 
         st.divider()
 
@@ -207,6 +242,7 @@ def main():
     with col2:
         st.subheader("📝 Descripción")
         description_placeholder = st.empty()
+        audio_placeholder = st.empty()
 
         # Muestra la descripción actual
         if st.session_state.last_description:
@@ -214,31 +250,8 @@ def main():
         else:
             description_placeholder.info("Esperando el análisis...")
 
-    # JavaScript para texto a voz
-    tts_js = """
-    <script>
-    function speakText(text) {
-        if ('speechSynthesis' in window) {
-            // Cancela cualquier narración en curso
-            window.speechSynthesis.cancel();
-
-            const utterance = new SpeechSynthesisUtterance(text);
-            utterance.rate = 1.0;
-            utterance.pitch = 1.0;
-            utterance.volume = 1.0;
-            window.speechSynthesis.speak(utterance);
-        }
-    }
-
-    // Escucha eventos personalizados para activar la narración
-    window.addEventListener('message', function(event) {
-        if (event.data && event.data.type === 'speak') {
-            speakText(event.data.text);
-        }
-    });
-    </script>
-    """
-    st.components.v1.html(tts_js, height=0)
+    # Contenedor para el trigger de TTS (ya no se usa pero se mantiene por compatibilidad)
+    # tts_container = st.empty()
 
     # Procesa los cuadros y realiza el análisis
     if ctx.video_processor and api_key:
@@ -296,23 +309,12 @@ def main():
                     description = st.session_state.last_description
 
                 # Activa el texto a voz si está habilitado y hay una nueva descripción
-                if st.session_state.tts_enabled and description and should_send_to_gemini:
-                    # Usa json.dumps para escapar correctamente en JavaScript
-                    safe_description = json.dumps(description)
-                    logger.debug("Activando texto a voz...")
-                    tts_trigger = f"""
-                    <script>
-                    if ('speechSynthesis' in window) {{
-                        window.speechSynthesis.cancel();
-                        const utterance = new SpeechSynthesisUtterance({safe_description});
-                        utterance.rate = 1.0;
-                        utterance.pitch = 1.0;
-                        utterance.volume = 1.0;
-                        window.speechSynthesis.speak(utterance);
-                    }}
-                    </script>
-                    """
-                    st.components.v1.html(tts_trigger, height=0)
+                if st.session_state.tts_enabled and description and should_send_to_gemini and elevenlabs_api_key:
+                    logger.debug("Generando audio con ElevenLabs...")
+                    with st.spinner("Generando audio..."):
+                        audio_bytes = text_to_speech_elevenlabs(description, elevenlabs_api_key)
+                        if audio_bytes:
+                            audio_placeholder.audio(audio_bytes, format="audio/mp3", autoplay=True)
 
                 st.rerun()
 
