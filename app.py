@@ -51,6 +51,10 @@ if "similarity_threshold" not in st.session_state:
     st.session_state.similarity_threshold = 0.95
 if "api_call_count" not in st.session_state:
     st.session_state.api_call_count = 0
+if "audio_enabled" not in st.session_state:
+    st.session_state.audio_enabled = False
+if "pending_audio" not in st.session_state:
+    st.session_state.pending_audio = None
 
 
 def calculate_image_hash(image: Image.Image) -> str:
@@ -242,6 +246,33 @@ def main():
 
     with col2:
         st.subheader("📝 Descripción")
+        
+        # Botón para habilitar audio (requerido por políticas del navegador)
+        if st.session_state.tts_enabled and not st.session_state.audio_enabled:
+            st.warning("🔊 Haz clic en el botón para habilitar la reproducción automática de audio")
+            if st.button("🔊 Habilitar Audio Automático", use_container_width=True, type="primary"):
+                st.session_state.audio_enabled = True
+                # Reproducir un sonido corto silencioso para desbloquear el audio
+                st.components.v1.html("""
+                <script>
+                    // Crear un contexto de audio para desbloquear el autoplay
+                    var audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                    if (audioContext.state === 'suspended') {
+                        audioContext.resume();
+                    }
+                    // Crear un buffer silencioso y reproducirlo
+                    var buffer = audioContext.createBuffer(1, 1, 22050);
+                    var source = audioContext.createBufferSource();
+                    source.buffer = buffer;
+                    source.connect(audioContext.destination);
+                    source.start();
+                    console.log('Audio desbloqueado exitosamente');
+                </script>
+                """, height=0)
+                st.rerun()
+        elif st.session_state.tts_enabled and st.session_state.audio_enabled:
+            st.success("🔊 Audio automático habilitado")
+        
         description_placeholder = st.empty()
         audio_placeholder = st.empty()
 
@@ -315,17 +346,47 @@ def main():
                     with st.spinner("Generando audio..."):
                         audio_bytes = text_to_speech_elevenlabs(description, elevenlabs_api_key)
                         if audio_bytes:
-                            # Convertir bytes a base64 para HTML
-                            import base64
-                            audio_base64 = base64.b64encode(audio_bytes).decode()
+                            # Guardar el audio para reproducción
+                            st.session_state.pending_audio = audio_bytes
                             
-                            # Crear reproductor HTML con autoplay
-                            audio_html = f"""
-                            <audio autoplay style="display:none;">
-                                <source src="data:audio/mp3;base64,{audio_base64}" type="audio/mp3">
-                            </audio>
-                            """
-                            audio_placeholder.html(audio_html)
+                            if st.session_state.audio_enabled:
+                                # Mostrar reproductor con autoplay nativo de Streamlit
+                                audio_placeholder.audio(audio_bytes, format="audio/mp3", autoplay=True)
+                                
+                                # JavaScript adicional para forzar reproducción
+                                autoplay_script = """
+                                <script>
+                                (function() {
+                                    function initAutoplay() {
+                                        // Buscar elementos de audio en el documento padre (Streamlit)
+                                        var audios = window.parent.document.querySelectorAll('audio');
+                                        if (audios.length > 0) {
+                                            var lastAudio = audios[audios.length - 1];
+                                            lastAudio.muted = false;
+                                            lastAudio.volume = 1.0;
+                                            
+                                            var playPromise = lastAudio.play();
+                                            if (playPromise !== undefined) {
+                                                playPromise.then(function() {
+                                                    console.log('TTS reproduciendo exitosamente');
+                                                }).catch(function(error) {
+                                                    console.log('Reproducción fallida:', error);
+                                                });
+                                            }
+                                        }
+                                    }
+                                    
+                                    setTimeout(initAutoplay, 100);
+                                    setTimeout(initAutoplay, 300);
+                                    setTimeout(initAutoplay, 600);
+                                })();
+                                </script>
+                                """
+                                st.components.v1.html(autoplay_script, height=0)
+                            else:
+                                # Si el audio no está habilitado, mostrar el reproductor sin autoplay
+                                audio_placeholder.audio(audio_bytes, format="audio/mp3")
+                                st.info("💡 Habilita el audio automático para escuchar las descripciones")
 
                 st.rerun()
 
