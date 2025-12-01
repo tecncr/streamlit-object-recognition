@@ -6,8 +6,7 @@ to Google's Gemini AI for analysis, and reads the descriptions using the
 browser's Text-to-Speech APIs.
 """
 
-import base64
-import io
+import json
 import time
 from threading import Lock
 
@@ -190,13 +189,13 @@ def main():
 
                     # Trigger TTS if enabled
                     if st.session_state.tts_enabled and description:
-                        # Escape quotes in the description for JavaScript
-                        safe_description = description.replace("'", "\\'").replace('"', '\\"')
+                        # Use json.dumps for proper JavaScript escaping
+                        safe_description = json.dumps(description)
                         tts_trigger = f"""
                         <script>
                         if ('speechSynthesis' in window) {{
                             window.speechSynthesis.cancel();
-                            const utterance = new SpeechSynthesisUtterance("{safe_description}");
+                            const utterance = new SpeechSynthesisUtterance({safe_description});
                             utterance.rate = 1.0;
                             utterance.pitch = 1.0;
                             utterance.volume = 1.0;
@@ -208,10 +207,18 @@ def main():
 
                     st.rerun()
 
-    # Auto-refresh for periodic analysis
+    # Auto-refresh using Streamlit's auto_refresh mechanism for periodic analysis
     if ctx.state.playing and api_key:
-        time.sleep(0.5)
-        st.rerun()
+        # Use st.empty() with a timer for controlled refresh
+        refresh_interval = st.session_state.analysis_interval
+        st_autorefresh = f"""
+        <script>
+        setTimeout(function() {{
+            window.parent.postMessage({{type: 'streamlit:rerun'}}, '*');
+        }}, {refresh_interval * 1000});
+        </script>
+        """
+        st.components.v1.html(st_autorefresh, height=0)
 
     # Footer
     st.divider()
