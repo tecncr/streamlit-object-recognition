@@ -4,4 +4,3 @@ streamlit-webrtc>=0.47.9
 opencv-python-headless>=4.10.0.84
 Pillow>=11.0.0
 av>=13.0.0
-elevenlabs>=1.0.0

@@ -16,7 +16,6 @@ from threading import Lock
 import av
 import google.generativeai as genai
 import streamlit as st
-from elevenlabs import ElevenLabs
 from PIL import Image
 from streamlit_webrtc import VideoProcessorBase, webrtc_streamer
 
@@ -51,10 +50,8 @@ if "similarity_threshold" not in st.session_state:
     st.session_state.similarity_threshold = 0.95
 if "api_call_count" not in st.session_state:
     st.session_state.api_call_count = 0
-if "audio_enabled" not in st.session_state:
-    st.session_state.audio_enabled = False
-if "pending_audio" not in st.session_state:
-    st.session_state.pending_audio = None
+if "pending_tts_text" not in st.session_state:
+    st.session_state.pending_tts_text = None
 
 
 def calculate_image_hash(image: Image.Image) -> str:
@@ -97,28 +94,74 @@ def analyze_image_with_gemini(image: Image.Image, api_key: str) -> str:
         return f"Error al analizar la imagen: {str(e)}"
 
 
-def text_to_speech_elevenlabs(text: str, api_key: str) -> bytes | None:
-    """Convierte texto a audio usando ElevenLabs y devuelve los bytes del audio."""
-    try:
-        logger.info("Iniciando conversión de texto a voz con ElevenLabs")
-        client = ElevenLabs(api_key=api_key)
+def generate_tts_script(text: str, lang: str = "es-ES") -> str:
+    """Genera el script JavaScript para usar la Web Speech API del navegador."""
+    # Escapar comillas y caracteres especiales para JavaScript
+    escaped_text = text.replace('\\', '\\\\').replace("'", "\\'").replace('"', '\\"').replace('\n', ' ').replace('\r', '')
+    
+    return f"""
+    <script>
+    (function() {{
+        // Acceder al objeto speechSynthesis del documento padre (fuera del iframe)
+        var synth = window.parent.speechSynthesis || window.speechSynthesis;
         
-        # Generar audio usando la API correcta
-        audio_generator = client.text_to_speech.convert(
-            voice_id="JBFqnCBsd6RMkjVDRZzb",  # Rachel - voz femenina
-            output_format="mp3_44100_128",
-            text=text,
-            model_id="eleven_multilingual_v2"  # Modelo multilingüe para español
-        )
+        if (!synth) {{
+            console.error('Web Speech API no disponible');
+            return;
+        }}
         
-        # Convertir el generador a bytes
-        audio_bytes = b"".join(audio_generator)
-        logger.info("Conversión de texto a voz completada exitosamente")
-        return audio_bytes
-    except Exception as e:
-        logger.error(f"Error en texto a voz: {str(e)}")
-        st.error(f"Error al generar audio: {str(e)}")
-        return None
+        // Cancelar cualquier síntesis en curso
+        synth.cancel();
+        
+        function speak() {{
+            // Crear el utterance
+            var utterance = new SpeechSynthesisUtterance("{escaped_text}");
+            utterance.lang = "{lang}";
+            utterance.rate = 1.0;
+            utterance.pitch = 1.0;
+            utterance.volume = 1.0;
+            
+            // Buscar una voz en español si está disponible
+            var voices = synth.getVoices();
+            var spanishVoice = voices.find(function(voice) {{
+                return voice.lang.startsWith('es');
+            }});
+            
+            if (spanishVoice) {{
+                utterance.voice = spanishVoice;
+                console.log('Usando voz:', spanishVoice.name);
+            }}
+            
+            utterance.onstart = function() {{
+                console.log('TTS iniciado');
+            }};
+            
+            utterance.onend = function() {{
+                console.log('TTS finalizado');
+            }};
+            
+            utterance.onerror = function(event) {{
+                console.error('Error TTS:', event.error);
+            }};
+            
+            // Reproducir
+            synth.speak(utterance);
+        }}
+        
+        // Las voces pueden no estar cargadas inmediatamente
+        if (synth.getVoices().length > 0) {{
+            speak();
+        }} else {{
+            // Esperar a que las voces se carguen
+            synth.onvoiceschanged = function() {{
+                speak();
+            }};
+            // Fallback: intentar de todos modos después de un breve delay
+            setTimeout(speak, 100);
+        }}
+    }})();
+    </script>
+    """
 
 
 
@@ -163,16 +206,6 @@ def main():
 
         if not api_key:
             st.warning("Ingresa tu clave API de Gemini para habilitar el análisis de imágenes.")
-        
-        # Entrada de la clave API de ElevenLabs
-        elevenlabs_api_key = st.text_input(
-            "Clave API de ElevenLabs",
-            type="password",
-            help="Ingresa tu clave API de ElevenLabs para texto a voz"
-        )
-        
-        if not elevenlabs_api_key and st.session_state.tts_enabled:
-            st.warning("Ingresa tu clave API de ElevenLabs para habilitar texto a voz.")
 
         st.divider()
 
@@ -247,40 +280,24 @@ def main():
     with col2:
         st.subheader("📝 Descripción")
         
-        # Botón para habilitar audio (requerido por políticas del navegador)
-        if st.session_state.tts_enabled and not st.session_state.audio_enabled:
-            st.warning("🔊 Haz clic en el botón para habilitar la reproducción automática de audio")
-            if st.button("🔊 Habilitar Audio Automático", use_container_width=True, type="primary"):
-                st.session_state.audio_enabled = True
-                # Reproducir un sonido corto silencioso para desbloquear el audio
-                st.components.v1.html("""
-                <script>
-                    // Crear un contexto de audio para desbloquear el autoplay
-                    var audioContext = new (window.AudioContext || window.webkitAudioContext)();
-                    if (audioContext.state === 'suspended') {
-                        audioContext.resume();
-                    }
-                    // Crear un buffer silencioso y reproducirlo
-                    var buffer = audioContext.createBuffer(1, 1, 22050);
-                    var source = audioContext.createBufferSource();
-                    source.buffer = buffer;
-                    source.connect(audioContext.destination);
-                    source.start();
-                    console.log('Audio desbloqueado exitosamente');
-                </script>
-                """, height=0)
-                st.rerun()
-        elif st.session_state.tts_enabled and st.session_state.audio_enabled:
-            st.success("🔊 Audio automático habilitado")
+        if st.session_state.tts_enabled:
+            st.info("🔊 Texto a voz habilitado (Web Speech API)")
         
         description_placeholder = st.empty()
-        audio_placeholder = st.empty()
+        tts_placeholder = st.empty()
 
         # Muestra la descripción actual
         if st.session_state.last_description:
             description_placeholder.info(st.session_state.last_description)
         else:
             description_placeholder.info("Esperando el análisis...")
+        
+        # Reproducir TTS pendiente (después del rerun)
+        if st.session_state.pending_tts_text:
+            tts_script = generate_tts_script(st.session_state.pending_tts_text)
+            with tts_placeholder:
+                st.components.v1.html(tts_script, height=0)
+            st.session_state.pending_tts_text = None
 
     # Contenedor para el trigger de TTS (ya no se usa pero se mantiene por compatibilidad)
     # tts_container = st.empty()
@@ -341,52 +358,9 @@ def main():
                     description = st.session_state.last_description
 
                 # Activa el texto a voz si está habilitado y hay una nueva descripción
-                if st.session_state.tts_enabled and description and should_send_to_gemini and elevenlabs_api_key:
-                    logger.debug("Generando audio con ElevenLabs...")
-                    with st.spinner("Generando audio..."):
-                        audio_bytes = text_to_speech_elevenlabs(description, elevenlabs_api_key)
-                        if audio_bytes:
-                            # Guardar el audio para reproducción
-                            st.session_state.pending_audio = audio_bytes
-                            
-                            if st.session_state.audio_enabled:
-                                # Mostrar reproductor con autoplay nativo de Streamlit
-                                audio_placeholder.audio(audio_bytes, format="audio/mp3", autoplay=True)
-                                
-                                # JavaScript adicional para forzar reproducción
-                                autoplay_script = """
-                                <script>
-                                (function() {
-                                    function initAutoplay() {
-                                        // Buscar elementos de audio en el documento padre (Streamlit)
-                                        var audios = window.parent.document.querySelectorAll('audio');
-                                        if (audios.length > 0) {
-                                            var lastAudio = audios[audios.length - 1];
-                                            lastAudio.muted = false;
-                                            lastAudio.volume = 1.0;
-                                            
-                                            var playPromise = lastAudio.play();
-                                            if (playPromise !== undefined) {
-                                                playPromise.then(function() {
-                                                    console.log('TTS reproduciendo exitosamente');
-                                                }).catch(function(error) {
-                                                    console.log('Reproducción fallida:', error);
-                                                });
-                                            }
-                                        }
-                                    }
-                                    
-                                    setTimeout(initAutoplay, 100);
-                                    setTimeout(initAutoplay, 300);
-                                    setTimeout(initAutoplay, 600);
-                                })();
-                                </script>
-                                """
-                                st.components.v1.html(autoplay_script, height=0)
-                            else:
-                                # Si el audio no está habilitado, mostrar el reproductor sin autoplay
-                                audio_placeholder.audio(audio_bytes, format="audio/mp3")
-                                st.info("💡 Habilita el audio automático para escuchar las descripciones")
+                if st.session_state.tts_enabled and description and should_send_to_gemini:
+                    logger.debug("Guardando texto para TTS...")
+                    st.session_state.pending_tts_text = description
 
                 st.rerun()
 
