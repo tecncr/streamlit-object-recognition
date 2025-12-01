@@ -99,15 +99,16 @@ def text_to_speech_elevenlabs(text: str, api_key: str) -> bytes | None:
         logger.info("Iniciando conversión de texto a voz con ElevenLabs")
         client = ElevenLabs(api_key=api_key)
         
-        # Generar audio usando la voz por defecto
-        audio = client.generate(
+        # Generar audio usando la API correcta
+        audio_generator = client.text_to_speech.convert(
+            voice_id="JBFqnCBsd6RMkjVDRZzb",  # Rachel - voz femenina
+            output_format="mp3_44100_128",
             text=text,
-            voice="Rachel",  # Voz femenina en inglés, puedes cambiar a "Liam" para masculina
-            model="eleven_multilingual_v2"  # Modelo multilingüe para español
+            model_id="eleven_multilingual_v2"  # Modelo multilingüe para español
         )
         
         # Convertir el generador a bytes
-        audio_bytes = b"".join(audio)
+        audio_bytes = b"".join(audio_generator)
         logger.info("Conversión de texto a voz completada exitosamente")
         return audio_bytes
     except Exception as e:
