@@ -315,7 +315,17 @@ def main():
                     with st.spinner("Generando audio..."):
                         audio_bytes = text_to_speech_elevenlabs(description, elevenlabs_api_key)
                         if audio_bytes:
-                            audio_placeholder.audio(audio_bytes, format="audio/mp3", autoplay=True)
+                            # Convertir bytes a base64 para HTML
+                            import base64
+                            audio_base64 = base64.b64encode(audio_bytes).decode()
+                            
+                            # Crear reproductor HTML con autoplay
+                            audio_html = f"""
+                            <audio autoplay style="display:none;">
+                                <source src="data:audio/mp3;base64,{audio_base64}" type="audio/mp3">
+                            </audio>
+                            """
+                            audio_placeholder.html(audio_html)
 
                 st.rerun()
 
