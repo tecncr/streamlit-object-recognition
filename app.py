@@ -28,8 +28,8 @@ logger = logging.getLogger(__name__)
 
 # Configuración de la página
 st.set_page_config(
-    page_title="Reconocimiento de Objetos",
-    page_icon="👁️",
+    page_title="Visión IA en Tiempo Real",
+    page_icon="🔮",
     layout="wide"
 )
 
@@ -187,85 +187,90 @@ class VideoProcessor(VideoProcessorBase):
 
 def main():
     """Función principal de la aplicación."""
-    st.title("👁️ Reconocimiento de Objetos con IA")
+    st.title("🔮 Visión IA en Tiempo Real")
     st.markdown(
-        "Esta app captura video desde tu cámara, lo analiza con Gemini IA y "
-        "lee las descripciones en voz alta."
+        "**Descubre lo que la inteligencia artificial ve a través de tu cámara.** "
+        "Análisis automático con Gemini y narración por voz."
     )
 
     # Configuración de la barra lateral
     with st.sidebar:
-        st.header("⚙️ Configuración")
-
+        st.header("🎛️ Panel de Control")
+        
+        st.markdown("##### 🔑 Credenciales")
         # Entrada de la clave API de Gemini
         api_key = st.text_input(
-            "Clave API de Gemini",
+            "API Key de Google Gemini",
             type="password",
-            help="Ingresa tu clave API de Google Gemini"
+            help="Obtén tu clave en ai.google.dev",
+            placeholder="Ingresa tu clave aquí..."
         )
 
         if not api_key:
-            st.warning("Ingresa tu clave API de Gemini para habilitar el análisis de imágenes.")
+            st.warning("⚠️ Necesitas una API Key para comenzar")
 
         st.divider()
-
+        
+        st.markdown("##### ⏱️ Frecuencia de Análisis")
         # Intervalo de análisis
         st.session_state.analysis_interval = st.slider(
-            "Intervalo de análisis (segundos)",
+            "Segundos entre análisis",
             min_value=3,
             max_value=30,
             value=st.session_state.analysis_interval,
-            help="Cada cuánto se analiza la transmisión de la cámara"
+            help="Ajusta qué tan seguido la IA analiza lo que ve"
         )
-
+        
+        st.markdown("##### 🔊 Audio")
         # Activación de texto a voz
         st.session_state.tts_enabled = st.checkbox(
-            "Activar texto a voz",
+            "Narrar descripciones",
             value=st.session_state.tts_enabled,
-            help="Lee las descripciones en voz alta"
+            help="La IA te cuenta lo que ve en voz alta"
         )
 
         st.divider()
 
         # Configuración de optimización
-        st.subheader("🔧 Optimización")
+        with st.expander("⚡ Ajustes Avanzados", expanded=False):
+            # Umbral de similitud
+            st.session_state.similarity_threshold = st.slider(
+                "Sensibilidad al movimiento",
+                min_value=0.0,
+                max_value=1.0,
+                value=st.session_state.similarity_threshold,
+                help="Más alto = menos análisis si la escena no cambia"
+            )
+            
+            # Nivel de logging
+            log_level = st.selectbox(
+                "Detalle de logs",
+                options=["INFO", "DEBUG", "WARNING", "ERROR"],
+                index=0,
+                help="Para desarrolladores"
+            )
+            logger.setLevel(getattr(logging, log_level))
         
-        # Umbral de similitud
-        st.session_state.similarity_threshold = st.slider(
-            "Sensibilidad de cambios",
-            min_value=0.0,
-            max_value=1.0,
-            value=st.session_state.similarity_threshold,
-            help="Mayor valor = solo analiza cuando hay cambios significativos"
-        )
-        
-        # Nivel de logging
-        log_level = st.selectbox(
-            "Nivel de logging",
-            options=["INFO", "DEBUG", "WARNING", "ERROR"],
-            index=0,
-            help="Nivel de detalle en los logs"
-        )
-        logger.setLevel(getattr(logging, log_level))
-        
+        st.divider()
         # Contador de llamadas API
-        st.metric("Llamadas a API", st.session_state.api_call_count)
+        st.metric("📊 Análisis realizados", st.session_state.api_call_count)
 
         st.divider()
-
+        
+        st.markdown("##### 🎯 Acciones")
         # Botón de análisis manual
-        analyze_now = st.button("🔍 Analizar ahora", use_container_width=True)
+        analyze_now = st.button("📸 Capturar y Analizar", use_container_width=True, type="primary")
         force_analysis = st.checkbox(
-            "Forzar análisis",
+            "Ignorar caché",
             value=False,
-            help="Analiza aunque la imagen no haya cambiado"
+            help="Analiza incluso si la escena parece igual"
         )
 
     # Área principal de contenido
-    col1, col2 = st.columns([2, 1])
+    col1, col2 = st.columns([3, 2])
 
     with col1:
-        st.subheader("📹 Transmisión de la cámara")
+        st.markdown("### 📹 Vista en Vivo")
 
         # WebRTC streamer para acceder a la cámara
         ctx = webrtc_streamer(
@@ -278,19 +283,22 @@ def main():
         )
 
     with col2:
-        st.subheader("📝 Descripción")
+        st.markdown("### 🧠 Lo que ve la IA")
         
+        # Status de audio
         if st.session_state.tts_enabled:
-            st.info("🔊 Texto a voz habilitado (Web Speech API)")
+            st.success("🔊 Narración activada", icon="✅")
+        else:
+            st.info("🔇 Narración desactivada", icon="ℹ️")
         
         description_placeholder = st.empty()
         tts_placeholder = st.empty()
 
         # Muestra la descripción actual
         if st.session_state.last_description:
-            description_placeholder.info(st.session_state.last_description)
+            description_placeholder.markdown(f"> 💬 *{st.session_state.last_description}*")
         else:
-            description_placeholder.info("Esperando el análisis...")
+            description_placeholder.markdown("> 👀 *Apunta la cámara a algo interesante...*")
         
         # Reproducir TTS pendiente (después del rerun)
         if st.session_state.pending_tts_text:
@@ -343,17 +351,17 @@ def main():
                         st.session_state.image_cache[current_hash] = description
                         logger.debug(f"Descripción guardada en caché. Total en caché: {len(st.session_state.image_cache)}")
 
-                        description_placeholder.info(description)
+                    description_placeholder.markdown(f"> 💬 *{description}*")
                 else:
                     logger.info("Imagen similar a la anterior, reutilizando descripción del caché")
                     # Usar descripción en caché si existe
                     if current_hash in st.session_state.image_cache:
                         cached_description = st.session_state.image_cache[current_hash]
                         st.session_state.last_description = cached_description
-                        description_placeholder.info(f"🔄 (Caché) {cached_description}")
+                        description_placeholder.markdown(f"> 🔄 *{cached_description}* (caché)")
                         logger.debug("Descripción recuperada del caché")
                     else:
-                        description_placeholder.info(f"🔄 {st.session_state.last_description}")
+                        description_placeholder.markdown(f"> 🔄 *{st.session_state.last_description}*")
                     st.session_state.last_analysis_time = current_time
                     description = st.session_state.last_description
 
@@ -379,10 +387,15 @@ def main():
 
     # Pie de página
     st.divider()
-    st.caption(
-        "💡 Consejo: Asegúrate de permitir el acceso a la cámara en tu navegador. "
-        "La app analizará la transmisión automáticamente en intervalos regulares."
-    )
+    col_footer1, col_footer2 = st.columns(2)
+    with col_footer1:
+        st.caption(
+            "💡 **Tip:** Permite el acceso a la cámara cuando el navegador lo solicite."
+        )
+    with col_footer2:
+        st.caption(
+            "🔄 El análisis se ejecuta automáticamente según el intervalo configurado."
+        )
 
 
 if __name__ == "__main__":
