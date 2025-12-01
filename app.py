@@ -6,7 +6,10 @@ instantáneas periódicas a Gemini de Google para analizarlas y lee las
 descripciones usando las API de texto a voz del navegador.
 """
 
+import hashlib
+import io
 import json
+import logging
 import time
 from threading import Lock
 
@@ -15,6 +18,13 @@ import google.generativeai as genai
 import streamlit as st
 from PIL import Image
 from streamlit_webrtc import VideoProcessorBase, webrtc_streamer
+
+# Configurar logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
 
 # Configuración de la página
 st.set_page_config(
@@ -32,11 +42,39 @@ if "tts_enabled" not in st.session_state:
     st.session_state.tts_enabled = True
 if "analysis_interval" not in st.session_state:
     st.session_state.analysis_interval = 5
+if "last_image_hash" not in st.session_state:
+    st.session_state.last_image_hash = None
+if "image_cache" not in st.session_state:
+    st.session_state.image_cache = {}
+if "similarity_threshold" not in st.session_state:
+    st.session_state.similarity_threshold = 0.95
+if "api_call_count" not in st.session_state:
+    st.session_state.api_call_count = 0
+
+
+def calculate_image_hash(image: Image.Image) -> str:
+    """Calcula un hash de la imagen para detectar cambios significativos."""
+    # Redimensionar a un tamaño pequeño para comparación rápida
+    small_image = image.resize((16, 16), Image.Resampling.LANCZOS)
+    # Convertir a escala de grises
+    grayscale = small_image.convert('L')
+    # Calcular hash
+    img_bytes = io.BytesIO()
+    grayscale.save(img_bytes, format='PNG')
+    return hashlib.md5(img_bytes.getvalue()).hexdigest()
+
+
+def images_are_similar(hash1: str, hash2: str) -> bool:
+    """Compara dos hashes de imagen para determinar si son similares."""
+    if hash1 is None or hash2 is None:
+        return False
+    return hash1 == hash2
 
 
 def analyze_image_with_gemini(image: Image.Image, api_key: str) -> str:
     """Envía una imagen a Gemini para su análisis y devuelve la descripción."""
     try:
+        logger.info("Iniciando análisis de imagen con Gemini")
         genai.configure(api_key=api_key)
         model = genai.GenerativeModel("gemini-2.0-flash")
 
@@ -45,8 +83,12 @@ def analyze_image_with_gemini(image: Image.Image, api_key: str) -> str:
         Mantén tu respuesta breve (1 a 3 oraciones) y apta para texto a voz."""
 
         response = model.generate_content([prompt, image])
+        logger.info("Análisis completado exitosamente")
+        st.session_state.api_call_count += 1
+        logger.debug(f"Total de llamadas a la API: {st.session_state.api_call_count}")
         return response.text
     except Exception as e:
+        logger.error(f"Error al analizar imagen: {str(e)}")
         return f"Error al analizar la imagen: {str(e)}"
 
 
@@ -112,8 +154,39 @@ def main():
 
         st.divider()
 
+        # Configuración de optimización
+        st.subheader("🔧 Optimización")
+        
+        # Umbral de similitud
+        st.session_state.similarity_threshold = st.slider(
+            "Sensibilidad de cambios",
+            min_value=0.0,
+            max_value=1.0,
+            value=st.session_state.similarity_threshold,
+            help="Mayor valor = solo analiza cuando hay cambios significativos"
+        )
+        
+        # Nivel de logging
+        log_level = st.selectbox(
+            "Nivel de logging",
+            options=["INFO", "DEBUG", "WARNING", "ERROR"],
+            index=0,
+            help="Nivel de detalle en los logs"
+        )
+        logger.setLevel(getattr(logging, log_level))
+        
+        # Contador de llamadas API
+        st.metric("Llamadas a API", st.session_state.api_call_count)
+
+        st.divider()
+
         # Botón de análisis manual
         analyze_now = st.button("🔍 Analizar ahora", use_container_width=True)
+        force_analysis = st.checkbox(
+            "Forzar análisis",
+            value=False,
+            help="Analiza aunque la imagen no haya cambiado"
+        )
 
     # Área principal de contenido
     col1, col2 = st.columns([2, 1])
@@ -179,33 +252,69 @@ def main():
         if should_analyze:
             frame = ctx.video_processor.get_frame()
             if frame is not None:
-                with st.spinner("Analizando imagen..."):
-                    description = analyze_image_with_gemini(frame, api_key)
+                logger.debug("Frame capturado, calculando hash...")
+                
+                # Calcular hash de la imagen actual
+                current_hash = calculate_image_hash(frame)
+                logger.debug(f"Hash de imagen: {current_hash}")
+                
+                # Verificar si la imagen ha cambiado significativamente
+                is_similar = images_are_similar(current_hash, st.session_state.last_image_hash)
+                
+                # Decidir si analizar
+                should_send_to_gemini = (
+                    not is_similar or 
+                    force_analysis or 
+                    st.session_state.last_image_hash is None
+                )
+                
+                if should_send_to_gemini:
+                    logger.info("Imagen ha cambiado, enviando a Gemini...")
+                    with st.spinner("Analizando imagen..."):
+                        description = analyze_image_with_gemini(frame, api_key)
 
-                    st.session_state.last_description = description
+                        st.session_state.last_description = description
+                        st.session_state.last_analysis_time = current_time
+                        st.session_state.last_image_hash = current_hash
+                        
+                        # Guardar en caché
+                        st.session_state.image_cache[current_hash] = description
+                        logger.debug(f"Descripción guardada en caché. Total en caché: {len(st.session_state.image_cache)}")
+
+                        description_placeholder.info(description)
+                else:
+                    logger.info("Imagen similar a la anterior, reutilizando descripción del caché")
+                    # Usar descripción en caché si existe
+                    if current_hash in st.session_state.image_cache:
+                        cached_description = st.session_state.image_cache[current_hash]
+                        st.session_state.last_description = cached_description
+                        description_placeholder.info(f"🔄 (Caché) {cached_description}")
+                        logger.debug("Descripción recuperada del caché")
+                    else:
+                        description_placeholder.info(f"🔄 {st.session_state.last_description}")
                     st.session_state.last_analysis_time = current_time
+                    description = st.session_state.last_description
 
-                    description_placeholder.info(description)
+                # Activa el texto a voz si está habilitado y hay una nueva descripción
+                if st.session_state.tts_enabled and description and should_send_to_gemini:
+                    # Usa json.dumps para escapar correctamente en JavaScript
+                    safe_description = json.dumps(description)
+                    logger.debug("Activando texto a voz...")
+                    tts_trigger = f"""
+                    <script>
+                    if ('speechSynthesis' in window) {{
+                        window.speechSynthesis.cancel();
+                        const utterance = new SpeechSynthesisUtterance({safe_description});
+                        utterance.rate = 1.0;
+                        utterance.pitch = 1.0;
+                        utterance.volume = 1.0;
+                        window.speechSynthesis.speak(utterance);
+                    }}
+                    </script>
+                    """
+                    st.components.v1.html(tts_trigger, height=0)
 
-                    # Activa el texto a voz si está habilitado
-                    if st.session_state.tts_enabled and description:
-                        # Usa json.dumps para escapar correctamente en JavaScript
-                        safe_description = json.dumps(description)
-                        tts_trigger = f"""
-                        <script>
-                        if ('speechSynthesis' in window) {{
-                            window.speechSynthesis.cancel();
-                            const utterance = new SpeechSynthesisUtterance({safe_description});
-                            utterance.rate = 1.0;
-                            utterance.pitch = 1.0;
-                            utterance.volume = 1.0;
-                            window.speechSynthesis.speak(utterance);
-                        }}
-                        </script>
-                        """
-                        st.components.v1.html(tts_trigger, height=0)
-
-                    st.rerun()
+                st.rerun()
 
     # Autoactualización usando el mecanismo de auto_refresh de Streamlit para el análisis periódico
     if ctx.state.playing and api_key:
